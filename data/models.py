@@ -13,6 +13,9 @@ class MusicArtist(BaseModel):
 class MusicDifficulty(BaseModel):
     difficulty: str
     play_level: int
+    # whether the play level is a "+" (e.g. 34+). From the musicDifficulties master, which
+    # the /musics payload omits; EN masterdata lacks the field so it stays False there
+    is_plus: bool = False
     total_note_count: int
     chart_url: str = ""
 

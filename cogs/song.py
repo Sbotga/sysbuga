@@ -208,7 +208,7 @@ class SongInfo(commands.Cog):
             embed.color = discord.Color.red()
             await interaction.followup.send(embed=embed)
             return
-        level = self.bot.pjsk.get_play_level(music.id, diff)  # type: ignore[union-attr]
+        level = self.bot.pjsk.level_label(music.id, diff)  # type: ignore[union-attr]
         constant_str = f"{math.ceil(float(constant) * 10) / 10:.1f}"
         embed.description = (
             f"**Difficulty:** {emojis.difficulty_colors[diff]} {diff.title()}\n\n"
@@ -463,8 +463,9 @@ class SongInfo(commands.Cog):
         for d in ["easy", "normal", "hard", "expert", "master", "append"]:
             if d in diff_map:
                 entry = diff_map[d]
+                plus = "+" if entry.is_plus else ""
                 diff_lines.append(
-                    f"**{emojis.difficulty_colors[d]} {d.title()}:** Lvl {entry.play_level} "
+                    f"**{emojis.difficulty_colors[d]} {d.title()}:** Lvl {entry.play_level}{plus} "
                     f"`({entry.total_note_count} notes)`"
                 )
 
@@ -562,22 +563,29 @@ class SongInfo(commands.Cog):
 
     @song.command(name="difficulty", description="Find all songs of a level.")
     @app_commands.describe(
-        level="Level to search (1-39).",
+        level="Level to search, e.g. 34 or 34+ (34 and 34+ are separate).",
         by_constants="Sort each difficulty by chart constant, hardest first, and show it.",
     )
     async def difficulty(
-        self, interaction: discord.Interaction, level: int, by_constants: bool = False
+        self, interaction: discord.Interaction, level: str, by_constants: bool = False
     ) -> None:
         await interaction.response.defer(thinking=True)
-        if not 0 < level < 40:
+        raw = level.strip()
+        want_plus = raw.endswith("+")
+        number = raw[:-1].strip() if want_plus else raw
+        if not number.isdigit() or not 0 < int(number) < 40:
             await interaction.followup.send(
-                embed=embeds.error_embed("Level must be between 1 and 39.")
+                embed=embeds.error_embed(
+                    "Level must be between 1 and 39, optionally with a `+` (e.g. `34+`)."
+                )
             )
             return
+        play_level = int(number)
+        level_label = f"{play_level}{'+' if want_plus else ''}"
         found: list[tuple[Music, str, float | None]] = []
         for music in self.bot.pjsk.musics():  # type: ignore[union-attr]
             for d in music.difficulties:
-                if d.play_level == level:
+                if d.play_level == play_level and d.is_plus == want_plus:
                     constant = (
                         self._chart_constant(music.id, d.difficulty)
                         if by_constants
@@ -603,7 +611,7 @@ class SongInfo(commands.Cog):
             if not by_constants:
                 return f"{label} - {music.title}"
             shown = f"{constant:.1f}" if constant is not None else "??.?"
-            return f"{label} {level} ({shown}) - {music.title}"
+            return f"{label} {level_label} ({shown}) - {music.title}"
 
         per_page = 25
         total_pages = max(1, math.ceil(len(found) / per_page))
@@ -611,7 +619,7 @@ class SongInfo(commands.Cog):
         def render(page: int) -> discord.Embed:
             start = (page - 1) * per_page
             embed = embeds.embed(
-                title=f"Level {level} Songs", color=discord.Color.blue()
+                title=f"Level {level_label} Songs", color=discord.Color.blue()
             )
             embed.description = (
                 "\n".join(line(*row) for row in found[start : start + per_page])

@@ -5,7 +5,15 @@ import time
 from functools import partial
 
 from data import masterdata, search
-from data.models import Card, Character, CheerfulCarnivalTeam, Event, Gacha, Music
+from data.models import (
+    Card,
+    Character,
+    CheerfulCarnivalTeam,
+    Event,
+    Gacha,
+    Music,
+    MusicDifficulty,
+)
 from helpers import unblock
 from helpers.emojis import emojis
 from services.sbuga import Region, SbugaClient, SbugaError
@@ -19,6 +27,8 @@ EXTRA_CACHE_FILE = "cache/extra_data.json"
 ALIAS_CACHE_FILE = "cache/aliases.json"
 
 ALIAS_REFRESH_INTERVAL = 120
+
+DIFFICULTY_ORDER = ("easy", "normal", "hard", "expert", "master", "append")
 
 RARITY_DISPLAY = {
     "rarity_1": "1☆",
@@ -66,6 +76,11 @@ class PJSKData:
         self._lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
         self._alias_task: asyncio.Task | None = None
+        # isPlus is applied to the loaded cache at least once per process, even when the
+        # game-data version hasn't changed (the disk cache predates the field)
+        self._is_plus_applied = False
+        # memoized union-merge of the regions; rebuilt lazily after any data/alias change
+        self._merged_cache: dict[int, Music] | None = None
 
     # tw/kr assets are not extracted/uploaded (subset of jp, same bundle
     # names) — point their asset URLs at the jp tree instead.
@@ -150,6 +165,7 @@ class PJSKData:
                 }
             except Exception as e:
                 print(f"[PJSKData] failed to load extras from disk: {e}")
+        self._invalidate_merge()
 
     def _save_music(self) -> None:
         self._ensure_dirs()
@@ -210,11 +226,34 @@ class PJSKData:
     # --- merge helpers (first region in priority order wins) ---
 
     def _merged_music(self) -> dict[int, Music]:
-        merged: dict[int, Music] = {}
-        for r in reversed(self.regions):
+        """A song's data merged across regions: the priority region wins the base fields and
+        any per-difficulty conflict, but difficulties are UNIONED — a merge resolves conflicts,
+        it never drops a chart one region simply doesn't have yet (append rolls out per region,
+        so an en-released song still shows its jp append). Cached; invalidated on any data or
+        alias change (see _invalidate_merge)."""
+        if self._merged_cache is not None:
+            return self._merged_cache
+        base: dict[int, Music] = {}
+        diffs: dict[int, dict[str, MusicDifficulty]] = {}
+        for r in reversed(self.regions):  # priority region processed last → wins
             for m in self._music_cache.get(r, []):
-                merged[m.id] = m
+                base[m.id] = m
+                per = diffs.setdefault(m.id, {})
+                for d in m.difficulties:
+                    per[d.difficulty] = d
+        merged: dict[int, Music] = {}
+        for mid, m in base.items():
+            union = diffs[mid]
+            if len(union) != len(m.difficulties):
+                ordered = [union[n] for n in DIFFICULTY_ORDER if n in union]
+                ordered += [d for n, d in union.items() if n not in DIFFICULTY_ORDER]
+                m = m.model_copy(update={"difficulties": ordered})
+            merged[mid] = m
+        self._merged_cache = merged
         return merged
+
+    def _invalidate_merge(self) -> None:
+        self._merged_cache = None
 
     def _merged_events(self) -> dict[int, Event]:
         merged: dict[int, Event] = {}
@@ -473,14 +512,26 @@ class PJSKData:
         """the matched event id plus the key (name or alias) that matched it"""
         return search.best_event_match_key(query)
 
-    def get_play_level(self, music_id: int, difficulty: str) -> int | None:
+    def find_difficulty(self, music_id: int, difficulty: str) -> MusicDifficulty | None:
         music = self.get_music(music_id)
         if not music:
             return None
-        for d in music.difficulties:
-            if d.difficulty == difficulty:
-                return d.play_level
-        return None
+        return next((d for d in music.difficulties if d.difficulty == difficulty), None)
+
+    def get_play_level(self, music_id: int, difficulty: str) -> int | None:
+        d = self.find_difficulty(music_id, difficulty)
+        return d.play_level if d else None
+
+    def is_plus(self, music_id: int, difficulty: str) -> bool:
+        d = self.find_difficulty(music_id, difficulty)
+        return bool(d and d.is_plus)
+
+    def level_label(self, music_id: int, difficulty: str) -> str | None:
+        """The play level with a trailing '+' for plus charts, e.g. '34+'."""
+        d = self.find_difficulty(music_id, difficulty)
+        if d is None:
+            return None
+        return f"{d.play_level}{'+' if d.is_plus else ''}"
 
     # --- refresh / polling ---
 
@@ -509,6 +560,12 @@ class PJSKData:
                 if versions[r] and not self._music_cache.get(r):
                     changed = True  # region never fetched (or a past fetch failed)
             if not changed:
+                # the cached music predates the isPlus field; backfill it once per process
+                # without waiting for a game-data version bump
+                if self._music_cache and not self._is_plus_applied:
+                    await self._apply_is_plus(self._music_cache)
+                    self._is_plus_applied = True
+                    await self._to_thread(self._save_music)
                 return False
 
             print("[PJSKData] data version changed, fetching...")
@@ -538,7 +595,10 @@ class PJSKData:
                 print("[PJSKData] no music received, skipping")
                 return False
 
+            await self._apply_is_plus(new_music)
+            self._is_plus_applied = True
             self._music_cache = new_music
+            self._invalidate_merge()
             self._versions = {r: versions[r] for r in self.regions}
 
             await self._fetch_song_aliases()
@@ -551,6 +611,31 @@ class PJSKData:
             await self._refresh_extras()
             await self._to_thread(self._save_aliases)
             return True
+
+    async def _apply_is_plus(self, music_by_region: dict[str, list[Music]]) -> None:
+        """Set MusicDifficulty.is_plus from the musicDifficulties master (the /musics payload
+        omits it). EN masterdata has no isPlus field, so the value comes from jp/ROW; a chart
+        the master doesn't mark is left non-plus. Resilient: a failed fetch leaves is_plus
+        untouched so a later refresh retries."""
+        results = await asyncio.gather(
+            *[self.client.get_master("musicDifficulties", r) for r in self.regions],
+            return_exceptions=True,
+        )
+        plus: dict[tuple[int, str], bool] = {}
+        for res in results:
+            if not isinstance(res, list):
+                continue
+            for d in res:
+                val = d.get("isPlus")
+                if val is not None:
+                    plus[(d["musicId"], d["musicDifficulty"])] = bool(val)
+        if not plus:
+            return
+        for musics in music_by_region.values():
+            for m in musics:
+                for diff in m.difficulties:
+                    diff.is_plus = plus.get((m.id, diff.difficulty), False)
+        self._invalidate_merge()
 
     async def _get_masters(self, files: tuple[str, ...], region: Region) -> list:
         return await asyncio.gather(*[self.client.get_master(f, region) for f in files])
@@ -629,6 +714,7 @@ class PJSKData:
         for musics in self._music_cache.values():
             for m in musics:
                 m.manual_aliases = self._song_aliases.get(m.id, [])
+        self._invalidate_merge()
 
     def _apply_event_aliases(self) -> None:
         for events in self._event_cache.values():
