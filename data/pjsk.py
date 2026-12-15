@@ -226,27 +226,31 @@ class PJSKData:
     # --- merge helpers (first region in priority order wins) ---
 
     def _merged_music(self) -> dict[int, Music]:
-        """A song's data merged across regions: the priority region wins the base fields and
-        any per-difficulty conflict, but difficulties are UNIONED — a merge resolves conflicts,
-        it never drops a chart one region simply doesn't have yet (append rolls out per region,
+        """A song's data merged across regions: the base priority region wins the base fields,
+        but difficulties are UNIONED and jp wins any rating conflict — a rerate lands on jp
+        first, so its play level is authoritative over a region that hasn't caught up. The union
+        also never drops a chart a region simply doesn't have yet (append rolls out per region,
         so an en-released song still shows its jp append). Cached; invalidated on any data or
         alias change (see _invalidate_merge)."""
         if self._merged_cache is not None:
             return self._merged_cache
         base: dict[int, Music] = {}
-        diffs: dict[int, dict[str, MusicDifficulty]] = {}
-        for r in reversed(self.regions):  # priority region processed last → wins
+        for r in reversed(self.regions):  # base fields: config priority (first region wins)
             for m in self._music_cache.get(r, []):
                 base[m.id] = m
+        diff_order = ["jp", *(r for r in self.regions if r != "jp")]
+        diffs: dict[int, dict[str, MusicDifficulty]] = {}
+        for r in reversed(diff_order):  # jp processed last → jp wins a rating conflict
+            for m in self._music_cache.get(r, []):
                 per = diffs.setdefault(m.id, {})
                 for d in m.difficulties:
                     per[d.difficulty] = d
         merged: dict[int, Music] = {}
         for mid, m in base.items():
             union = diffs[mid]
-            if len(union) != len(m.difficulties):
-                ordered = [union[n] for n in DIFFICULTY_ORDER if n in union]
-                ordered += [d for n, d in union.items() if n not in DIFFICULTY_ORDER]
+            ordered = [union[n] for n in DIFFICULTY_ORDER if n in union]
+            ordered += [d for n, d in union.items() if n not in DIFFICULTY_ORDER]
+            if ordered != m.difficulties:  # content, not just count: catches an equal-count rerate
                 m = m.model_copy(update={"difficulties": ordered})
             merged[mid] = m
         self._merged_cache = merged
