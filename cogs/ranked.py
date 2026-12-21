@@ -136,7 +136,15 @@ class RankedCog(commands.Cog):
             title=f"Ranked {data.season_name or 'Season'} Leaderboard - Page {page}",
             color=discord.Color.purple(),
         )
-        lines = []
+        lines: list[str] = []
+        cheater_run: list[str] = []
+
+        def flush_cheaters() -> None:
+            # consecutive cheaters converge into one diff block, not one each
+            if cheater_run:
+                lines.append("```diff\n" + "\n".join(cheater_run) + "\n```")
+                cheater_run.clear()
+
         for ranking in rankings[start : start + per_page]:
             details, _, _ = _grade_of(ranking)
             # "**Master**\n♪ × 123" or "**Bronze** Class 3\n2/5" - show both halves
@@ -149,11 +157,13 @@ class RankedCog(commands.Cog):
             )
             if str(ranking["userId"]) in cheaters:
                 # a diff block can't carry the bold or the backticks
-                line = (
-                    "```diff\n- CHEATER 🚩 "
-                    f"{line.replace('**', '').replace('`', '')}\n```"
+                cheater_run.append(
+                    "- CHEATER 🚩 " + line.replace("**", "").replace("`", "")
                 )
-            lines.append(line)
+            else:
+                flush_cheaters()
+                lines.append(line)
+        flush_cheaters()
         lines.append(f"\n### Web View: <{RANKED_WEB_URL}>")
         embed.description = "\n".join(lines).strip()
         f_rank = ""
