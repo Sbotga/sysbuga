@@ -17,6 +17,7 @@ from data.models import Event
 from helpers import embeds, tools
 from helpers.autocompletes import autocompletes
 from helpers.dev import DevGroup
+from helpers.emojis import emojis
 from helpers.views import SbugaView
 from services import cheat_check, ep_sim, event_store, isv
 
@@ -1408,9 +1409,10 @@ class _AnalyzeView(SbugaView):
         clear_lines = []
         for diff, clr, fc, ap in self.clears:
             mark = " ⚠" if clr >= cheat_check.CLEAR_FLOOR and clr == fc == ap else ""
-            clear_lines.append(f"`{diff:<7}` clear {clr} / FC {fc} / AP {ap}{mark}")
+            icon = emojis.difficulty_colors.get(diff, f"`{diff}`")
+            clear_lines.append(f"{icon} {clr}/{fc}/{ap}{mark}")
         if clear_lines:
-            em.add_field(name="Clears", value="\n".join(clear_lines), inline=False)
+            em.add_field(name="Clears/FCs/APs", value="\n".join(clear_lines), inline=False)
 
         if ep.best:
             top = "\n".join(
@@ -1451,12 +1453,11 @@ class _AnalyzeView(SbugaView):
                 inline=False,
             )
 
-        if positives:
-            em.add_field(
-                name="Positive Signals",
-                value="\n".join(f"- {p}" for p, _ in positives),
-                inline=False,
-            )
+        em.add_field(
+            name="Positive Signals",
+            value="\n".join(f"- {p}" for p, _ in positives) if positives else "None.",
+            inline=False,
+        )
         sig_lines = [f"- {s.detail}" for s in signals if s.severity]
         em.add_field(
             name="Signals",

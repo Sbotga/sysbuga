@@ -29,7 +29,7 @@ EQUAL_HARD = 150
 EQUAL_MEDIUM = 30
 HOUR_WINDOW = 3600
 SUSTAINED_WINDOW = 21600
-PEAK_GPH_WINDOW = 600
+PEAK_EP_GAP = 120
 RUN_GAP = 70
 RUN_MAX = 45
 BREAK_GAP = 1800
@@ -279,14 +279,24 @@ def archive_metrics(series: list[tuple[int, int]]) -> Metrics:
     manual = [t for (t, _), is_auto in zip(gt, auto) if not is_auto]
     r1 = _window_gph(manual, HOUR_WINDOW) if len(manual) >= 2 else 0.0
     r6 = _window_gph(manual, SUSTAINED_WINDOW) if len(manual) >= 2 else 0.0
+    hourly: dict[int, int] = {}
+    for t in times:
+        hourly[t // 3600] = hourly.get(t // 3600, 0) + 1
     return Metrics(
-        peak_gph=round(_window_gph(times, PEAK_GPH_WINDOW), 1),
+        peak_gph=max(hourly.values(), default=0),
         sustained_gph=round(r6, 1),
         decay=round(r6 / r1, 2) if r1 else None,
         longest_run=longest,
         session_hours=round(_manual_session(gt, auto) / 3600, 1),
         active_hours=_active_hours(manual),
-        peak_ep_gain=max(d for _, d in gt),
+        peak_ep_gain=max(
+            (
+                s1 - s0
+                for (t0, s0), (t1, s1) in pairwise(series)
+                if s1 > s0 and t1 - t0 <= PEAK_EP_GAP
+            ),
+            default=None,
+        ),
         gains=len(gt),
     )
 
