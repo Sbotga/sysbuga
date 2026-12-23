@@ -486,7 +486,7 @@ class DevCog(commands.Cog):
         ucards = {c["cardId"]: c for c in profile.get("userCards", []) if "cardId" in c}
         master_ranks = {cid: (c.get("masterRank") or 0) for cid, c in ucards.items()}
         honor = (profile.get("userProfileHonors") or [{}])[0].get("honorId")
-        lead = data.member_cards.get(data.leader_id)
+        lead = data.member_cards.get(data.leader_id) if data.leader_id is not None else None
         bonus_pct = ep_sim.event_bonus(
             self.bot.pjsk,  # type: ignore[union-attr]
             data.member_ids,
@@ -988,7 +988,7 @@ _VERDICT_COLORS = {
 class _AnalyzeSkillsModal(discord.ui.Modal, title="Set Skill Levels"):
     def __init__(self, view: _AnalyzeView) -> None:
         super().__init__()
-        self._view = view
+        self.panel = view
         self._inputs: dict[int, discord.ui.TextInput] = {}
         for slot, cid in enumerate(view.data.member_ids, start=1):
             card = view.data.member_cards.get(cid)
@@ -1007,13 +1007,13 @@ class _AnalyzeSkillsModal(discord.ui.Modal, title="Set Skill Levels"):
         for cid, field in self._inputs.items():
             value = field.value.strip()
             if value.isdigit():
-                self._view.data.skill_levels[cid] = max(1, min(4, int(value)))
-        await interaction.response.edit_message(embed=self._view.render_embed(), view=self._view)
+                self.panel.data.skill_levels[cid] = max(1, min(4, int(value)))
+        await interaction.response.edit_message(embed=self.panel.render_embed(), view=self.panel)
 
 
 class _EnergySelect(discord.ui.Select):
     def __init__(self, view: _AnalyzeView) -> None:
-        self._view = view
+        self.panel = view
         energies = sorted(e for e in view.tables.boosts if e >= 1)
         options = [
             discord.SelectOption(
@@ -1026,10 +1026,10 @@ class _EnergySelect(discord.ui.Select):
         super().__init__(placeholder="Energy spent", options=options)
 
     async def callback(self, interaction: discord.Interaction) -> None:
-        self._view.energy = int(self.values[0])
+        self.panel.energy = int(self.values[0])
         for option in self.options:
-            option.default = int(option.value) == self._view.energy
-        await interaction.response.edit_message(embed=self._view.render_embed(), view=self._view)
+            option.default = int(option.value) == self.panel.energy
+        await interaction.response.edit_message(embed=self.panel.render_embed(), view=self.panel)
 
 
 class _AnalyzeView(SbugaView):
@@ -1094,7 +1094,7 @@ class _AnalyzeView(SbugaView):
             d.skills, d.skill_levels, d.ranks, d.unit_counts, d.member_unit_sets, d.leader_id
         )
         member_rates = [per_card.get(c, 0.0) for c in d.member_ids]
-        leader_rate = per_card.get(d.leader_id, 0.0)
+        leader_rate = per_card.get(d.leader_id, 0.0) if d.leader_id is not None else 0.0
         ep = cheat_check.compute_ep(
             self.tables, self.charts, self.power, member_rates, leader_rate, self.bonus_pct, self.energy
         )
