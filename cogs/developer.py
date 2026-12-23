@@ -160,7 +160,14 @@ def _search_entries(
     matches.sort(
         key=lambda m: (m.distance, m.rank if m.rank is not None else 10**9, m.user_id)
     )
-    return matches
+    seen: set[int] = set()
+    deduped: list[_Match] = []
+    for m in matches:
+        if m.user_id in seen:
+            continue
+        seen.add(m.user_id)
+        deduped.append(m)
+    return deduped
 
 
 def _iso_epoch(value: str | None) -> int | None:
