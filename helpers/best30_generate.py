@@ -73,7 +73,6 @@ class Options:
     show_clear_badge: bool = True
     show_difficulty: bool = True
     show_base_constant: bool = True
-    # background: "theme" uses the palette gradient; "solid"/"gradient" use the fields below
     background: str = "theme"
     bg_color: str = "#1f1a2e"
     bg_from: str = "#0c2f36"
@@ -193,7 +192,11 @@ ICON_FILLS: dict[str, list[tuple[float, str]]] = {
 }
 ICON_SHADES = {"fc": ("#ff74ec", "#ff4fe2"), "ap": ("#1cc2ff", "#00d9b5")}
 
-MEDALS_ON_DARK = [("#ffe27a", "#d99a1c"), ("#ffffff", "#a9b3c4"), ("#f6b27e", "#b0602b")]
+MEDALS_ON_DARK = [
+    ("#ffe27a", "#d99a1c"),
+    ("#ffffff", "#a9b3c4"),
+    ("#f6b27e", "#b0602b"),
+]
 MEDALS_ON_LIGHT = [
     ("#e0a100", "#9a6a00"),
     ("#9aa3b1", "#59616f"),
@@ -240,7 +243,9 @@ def chart_title(chart: Chart, language: str) -> str:
 
 def resolve_columns(opts: Options, count: int) -> int:
     grids = GRIDS.get(count, GRIDS[30])
-    orient = opts.orientation if grids[opts.card_style][opts.orientation] else "vertical"
+    orient = (
+        opts.orientation if grids[opts.card_style][opts.orientation] else "vertical"
+    )
     choices = grids[opts.card_style][orient]
     if opts.columns and opts.columns in choices:
         return opts.columns
@@ -271,14 +276,14 @@ class R:
             self._fonts[key] = f
         return f
 
-    def text_width(self, text: str, weight: int, size: float, spacing: float = 0) -> float:
+    def text_width(
+        self, text: str, weight: int, size: float, spacing: float = 0
+    ) -> float:
         f = self.font(weight, size)
         w = f.getlength(text)
         if spacing:
             w += spacing * self.s * max(len(text) - 1, 0)
         return w / self.s
-
-    # --- primitives (logical coords) ---
 
     def round_rect(
         self,
@@ -306,7 +311,10 @@ class R:
         x, y, w, h = box
         s = self.s
         layer, d, ox, oy = self._layer(x, y, w, h, 0)
-        d.rectangle([x * s - ox, y * s - oy, (x + w) * s - ox, (y + h) * s - oy], fill=_rgba(fill))
+        d.rectangle(
+            [x * s - ox, y * s - oy, (x + w) * s - ox, (y + h) * s - oy],
+            fill=_rgba(fill),
+        )
         self._composite(layer, ox, oy)
 
     def _composite(self, layer: Image.Image, ox: float, oy: float) -> None:
@@ -331,12 +339,10 @@ class R:
         x1, y1 = p1
         dx, dy = x1 - x0, y1 - y0
         l2 = dx * dx + dy * dy or 1.0
-        # broadcast instead of meshgrid; float32 keeps the big background cheap
         xs = np.arange(w, dtype=np.float32) + np.float32(ox)
         ys = (np.arange(h, dtype=np.float32) + np.float32(oy))[:, None]
         t = ((xs - x0) * dx + (ys - y0) * dy) / l2
         np.clip(t, 0.0, 1.0, out=t)
-        # 256-entry colour LUT, then one fancy-index instead of 4 full-size interps
         offs = np.array([o for o, _ in stops], dtype=np.float32)
         cols = np.array([_rgba(c) for _, c in stops], dtype=np.float32)
         grid = np.linspace(0.0, 1.0, 256, dtype=np.float32)
@@ -399,7 +405,9 @@ class R:
         sc = self.s
         sw = round(stroke * sc)
         if spacing:
-            self._spaced(s_text, x, y, weight, size, fill, anchor, spacing, stroke, stroke_fill)
+            self._spaced(
+                s_text, x, y, weight, size, fill, anchor, spacing, stroke, stroke_fill
+            )
             return
         px, py = x * sc, y * sc
         is_grad = isinstance(fill, tuple) and fill and fill[0] == "grad"
@@ -428,7 +436,13 @@ class R:
             )
             p0, p1, stops = fill[1], fill[2], _stops(fill[3])
             grad = self._grad_region(
-                rw, rh, ox, oy, (p0[0] * sc, p0[1] * sc), (p1[0] * sc, p1[1] * sc), stops
+                rw,
+                rh,
+                ox,
+                oy,
+                (p0[0] * sc, p0[1] * sc),
+                (p1[0] * sc, p1[1] * sc),
+                stops,
             )
             grad.putalpha(ImageChops.multiply(grad.getchannel("A"), gmask))
             layer.alpha_composite(grad)
@@ -444,7 +458,9 @@ class R:
             )
         self._composite(layer, ox, oy)
 
-    def _spaced(self, text, x, y, weight, size, fill, anchor, spacing, stroke, stroke_fill) -> None:
+    def _spaced(
+        self, text, x, y, weight, size, fill, anchor, spacing, stroke, stroke_fill
+    ) -> None:
         f = self.font(weight, size)
         widths = [f.getlength(ch) / self.s for ch in text]
         total = sum(widths) + spacing * max(len(text) - 1, 0)
@@ -455,7 +471,17 @@ class R:
             cx -= total
         va = anchor[1]
         for ch, wch in zip(text, widths):
-            self.text(ch, cx, y, weight, size, fill, "l" + va, stroke=stroke, stroke_fill=stroke_fill)
+            self.text(
+                ch,
+                cx,
+                y,
+                weight,
+                size,
+                fill,
+                "l" + va,
+                stroke=stroke,
+                stroke_fill=stroke_fill,
+            )
             cx += wch + spacing
 
     def polygon(self, pts, fill=None, outline=None, width=0) -> None:
@@ -495,8 +521,6 @@ class R:
         self._composite(layer, ox, oy)
 
     def fill_gradient_full(self, p0, p1, stops) -> None:
-        # a smooth full-image gradient rendered small then upscaled (negligible visual loss,
-        # avoids a full-resolution numpy pass over the whole canvas)
         s = self.s
         k = 8
         fw = max(1, -(-self.w // k))
@@ -512,15 +536,23 @@ class R:
         if rounded >= 1 and abs(factor - rounded) < 1e-6:
             img = self.img.reduce(rounded) if rounded > 1 else self.img
         else:
-            target = (round(self.w / self.s * out_scale), round(self.h / self.s * out_scale))
+            target = (
+                round(self.w / self.s * out_scale),
+                round(self.h / self.s * out_scale),
+            )
             img = self.img.resize(target, _LANCZOS)
         return img.convert("RGB")
 
 
 def _stops(v):
-    if isinstance(v, (list, tuple)) and v and isinstance(v[0], (list, tuple)) and len(v[0]) == 2 and not isinstance(v[0][0], str):
+    if (
+        isinstance(v, (list, tuple))
+        and v
+        and isinstance(v[0], (list, tuple))
+        and len(v[0]) == 2
+        and not isinstance(v[0][0], str)
+    ):
         return list(v)
-    # a 2-colour pair
     return [(0.0, v[0]), (1.0, v[1])]
 
 
@@ -534,8 +566,6 @@ def _cover(im: Image.Image, w: int, h: int) -> Image.Image:
 
 
 def _decode_jackets(entries: list[Entry], size: int) -> dict[str, Image.Image]:
-    # jacket decode + resize releases the GIL, so fan it out across threads: 30 sequential
-    # webp decodes are the single biggest render cost otherwise
     items = [(e.chart.id, e.chart.jacket) for e in entries if e.chart.jacket]
     if not items:
         return {}
@@ -553,9 +583,6 @@ def _decode_jackets(entries: list[Entry], size: int) -> dict[str, Image.Image]:
             if img is not None:
                 tiles[cid] = img
     return tiles
-
-
-# --- pills, badges, tags, icons ---
 
 
 def _fill_round(r: R, box, radius, fill) -> None:
@@ -585,7 +612,14 @@ def _custom_tag(r: R, x, middle, align, height, fill, color) -> None:
     left = x if align == "left" else x - w
     r.round_rect((left, middle - height / 2, w, height), height / 2, fill=fill)
     r.text(
-        CUSTOM_LABEL, left + w / 2 + 0.5, middle + 1, 800, round(height * 0.62), color, "mm", spacing=1
+        CUSTOM_LABEL,
+        left + w / 2 + 0.5,
+        middle + 1,
+        800,
+        round(height * 0.62),
+        color,
+        "mm",
+        spacing=1,
     )
 
 
@@ -611,15 +645,26 @@ def _clear_badge_width(r: R, opts: Options, entry: Entry) -> float:
     return icon
 
 
-def _draw_clear_badge(r: R, opts: Options, entry: Entry, right: float, y: float) -> None:
+def _draw_clear_badge(
+    r: R, opts: Options, entry: Entry, right: float, y: float
+) -> None:
     show = opts.badge_text == "show"
     compact = opts.card_style == "compact"
     width = _clear_badge_width(r, opts, entry)
     bx = right - width
     if opts.badge_style == "tag":
-        r.round_rect((bx, y, width, TAG_HEIGHT), TAG_HEIGHT / 2, outline=OUTLINE, width=4)
+        r.round_rect(
+            (bx, y, width, TAG_HEIGHT), TAG_HEIGHT / 2, outline=OUTLINE, width=4
+        )
         if show:
-            _pill(r, _clear_label(entry), right, y, _clear_fill(entry, right - 44, y, 44), "right")
+            _pill(
+                r,
+                _clear_label(entry),
+                right,
+                y,
+                _clear_fill(entry, right - 44, y, 44),
+                "right",
+            )
         else:
             _fill_round(
                 r,
@@ -656,7 +701,9 @@ def _difficulty_pill(r: R, opts: Options, entry: Entry, x, y, align) -> float:
     label = level_label(entry.chart, opts.difficulty_text == "short")
     if frm == to:
         return _pill(r, label, x, y, frm, align)
-    return _pill(r, label, x, y, ((x - 90, y), (x + 90, y + 26), [(0, frm), (1, to)]), align)
+    return _pill(
+        r, label, x, y, ((x - 90, y), (x + 90, y + 26), [(0, frm), (1, to)]), align
+    )
 
 
 def _quad(p0, p1, p2, n=10):
@@ -704,7 +751,6 @@ def _icon_geometry(shape, x, y, size):
 def _draw_clear_icon(r: R, clear, shape, x, y, size) -> None:
     body, highlights, shade, outline, top, bottom = _icon_geometry(shape, x, y, size)
     r.polygon(body, fill=ICON_OUTLINE, outline=ICON_OUTLINE, width=outline)
-    # gradient body fill clipped to the polygon
     s = r.s
     xs = [p[0] for p in body]
     ys = [p[1] for p in body]
@@ -716,10 +762,11 @@ def _draw_clear_icon(r: R, clear, shape, x, y, size) -> None:
     stops = ICON_FILLS[clear]
     grad = r._grad_region(rw, rh, ox, oy, (0, top * s), (0, bottom * s), stops)
     mask = Image.new("L", (rw, rh), 0)
-    ImageDraw.Draw(mask).polygon([(p[0] * s - ox, p[1] * s - oy) for p in body], fill=255)
+    ImageDraw.Draw(mask).polygon(
+        [(p[0] * s - ox, p[1] * s - oy) for p in body], fill=255
+    )
     grad.putalpha(ImageChops.multiply(grad.getchannel("A"), mask))
     r.img.alpha_composite(grad, (round(ox), round(oy)))
-    # shade + highlight strokes, clipped to the body mask
     overlay = Image.new("RGBA", (rw, rh), (0, 0, 0, 0))
     od = ImageDraw.Draw(overlay)
     sh_from, sh_to = ICON_SHADES[clear]
@@ -750,16 +797,15 @@ def _rank_fill(opts: Options, rank, top, height):
     return ("grad", (0, top), (0, top + height), [(0, frm), (1, to)])
 
 
-# --- cards ---
-
-
 def _draw_detailed_card(r: R, opts: Options, pal, entry: Entry, x, y) -> None:
     w, h = CARD_W["detailed"], CARD_H["detailed"]
     chart = entry.chart
     jacket = DETAILED_JACKET
     r.round_rect((x, y, w, h), 18, fill=pal["card"])
     _stroke_clear(r, entry, x, y, w, h, 18, 2)
-    r.paste_jacket(chart, (x + 12, y + 12, jacket, jacket), 12, pal["placeholder"], pal["muted"])
+    r.paste_jacket(
+        chart, (x + 12, y + 12, jacket, jacket), 12, pal["placeholder"], pal["muted"]
+    )
 
     tx = x + 12 + jacket + 16
     right = x + w - 14
@@ -790,15 +836,33 @@ def _draw_detailed_card(r: R, opts: Options, pal, entry: Entry, x, y) -> None:
         r.text(line, tx, y + title_top + n * 23, 700, 20, pal["text"], "ls")
 
     pill_y = y + h - 38
-    pill_width = (_difficulty_pill(r, opts, entry, tx, pill_y, "left") + 8) if opts.show_difficulty else 0
+    pill_width = (
+        (_difficulty_pill(r, opts, entry, tx, pill_y, "left") + 8)
+        if opts.show_difficulty
+        else 0
+    )
     if entry.custom:
-        _custom_tag(r, tx + pill_width, pill_y + 13, "left", 18, pal["text"], pal["background"][0])
+        _custom_tag(
+            r,
+            tx + pill_width,
+            pill_y + 13,
+            "left",
+            18,
+            pal["text"],
+            pal["background"][0],
+        )
 
     r.text(f"{entry.rating:.1f}", right, pill_y + 14, 800, 24, pal["text"], "rm")
     if entry.clear == "fc" and opts.show_base_constant:
         rw = r.text_width(f"{entry.rating:.1f}", 800, 24)
         r.text(
-            f"({chart.constant:.1f})", right - rw - 8, pill_y + 15, 600, 15, pal["muted"], "rm"
+            f"({chart.constant:.1f})",
+            right - rw - 8,
+            pill_y + 15,
+            600,
+            15,
+            pal["muted"],
+            "rm",
         )
 
 
@@ -807,7 +871,6 @@ def _draw_compact_card(r: R, opts: Options, pal, entry: Entry, x, y) -> None:
     chart = entry.chart
     r.paste_jacket(chart, (x, y, w, h), 16, pal["placeholder"], pal["muted"])
 
-    # bottom shade, clipped to the card's rounded corners
     s = r.s
     cw, ch = round(w * s), round(h * s)
     rw, rh = cw, round(78 * s)
@@ -815,7 +878,9 @@ def _draw_compact_card(r: R, opts: Options, pal, entry: Entry, x, y) -> None:
         rw, rh, 0, 0, (0, 0), (0, rh), [(0, "rgba(0,0,0,0)"), (1, "rgba(0,0,0,0.82)")]
     )
     clip = Image.new("L", (cw, ch), 0)
-    ImageDraw.Draw(clip).rounded_rectangle([0, 0, cw - 1, ch - 1], radius=16 * s, fill=255)
+    ImageDraw.Draw(clip).rounded_rectangle(
+        [0, 0, cw - 1, ch - 1], radius=16 * s, fill=255
+    )
     botmask = clip.crop((0, ch - rh, cw, ch))
     shade.putalpha(ImageChops.multiply(shade.getchannel("A"), botmask))
     r.img.alpha_composite(shade, (round(x * s), round((y + h - 78) * s)))
@@ -831,7 +896,17 @@ def _draw_compact_card(r: R, opts: Options, pal, entry: Entry, x, y) -> None:
     if opts.show_clear_badge:
         _draw_clear_badge(r, opts, entry, x + w - 10, y + 10)
 
-    r.text(f"{entry.rating:.1f}", x + 12, y + h - 14, 800, 26, "#ffffff", "ls", stroke=3, stroke_fill=OUTLINE)
+    r.text(
+        f"{entry.rating:.1f}",
+        x + 12,
+        y + h - 14,
+        800,
+        26,
+        "#ffffff",
+        "ls",
+        stroke=3,
+        stroke_fill=OUTLINE,
+    )
     if entry.clear == "fc" and opts.show_base_constant:
         r.text(
             f"({chart.constant:.1f})",
@@ -868,7 +943,12 @@ def _stroke_clear(r: R, entry: Entry, x, y, w, h, radius, width) -> None:
         ring = Image.new("L", (rw, rh), 0)
         dd = ImageDraw.Draw(ring)
         lw = max(1, round((width + 1) * s))
-        dd.rounded_rectangle([lw / 2, lw / 2, rw - 1 - lw / 2, rh - 1 - lw / 2], radius=radius * s, outline=255, width=lw)
+        dd.rounded_rectangle(
+            [lw / 2, lw / 2, rw - 1 - lw / 2, rh - 1 - lw / 2],
+            radius=radius * s,
+            outline=255,
+            width=lw,
+        )
         grad.putalpha(ImageChops.multiply(grad.getchannel("A"), ring))
         r.img.alpha_composite(grad, (round(x * s), round(y * s)))
     else:
@@ -896,7 +976,14 @@ def _dashed_round_rect(r: R, box, radius, color, width, dash, gap) -> None:
         d = 0.0
         while d < length:
             seg = min(dash, length - d)
-            r.line([(x0 + ux * d, y0 + uy * d), (x0 + ux * (d + seg), y0 + uy * (d + seg))], color, width)
+            r.line(
+                [
+                    (x0 + ux * d, y0 + uy * d),
+                    (x0 + ux * (d + seg), y0 + uy * (d + seg)),
+                ],
+                color,
+                width,
+            )
             d += dash + gap
     s = r.s
     for cx, cy, a0, a1 in [
@@ -906,15 +993,17 @@ def _dashed_round_rect(r: R, box, radius, color, width, dash, gap) -> None:
         (x + radius, y + h - radius, 90, 180),
     ]:
         r.d.arc(
-            [(cx - radius) * s, (cy - radius) * s, (cx + radius) * s, (cy + radius) * s],
+            [
+                (cx - radius) * s,
+                (cy - radius) * s,
+                (cx + radius) * s,
+                (cy + radius) * s,
+            ],
             a0,
             a1,
             fill=_rgba(color),
             width=max(1, round(width * s)),
         )
-
-
-# --- header / footer / background ---
 
 
 def _draw_background(r: R, opts: Options, pal, width, height) -> None:
@@ -947,12 +1036,36 @@ def _draw_header(r: R, opts: Options, b30: B30, pal, width) -> None:
     _halo_text(r, halo, label, PAD, PAD + 24, 700, 24, pal["muted"], "ls", spacing=4)
     _halo_text(r, halo, f"BEST {b30.size}", PAD, headline, 800, 68, pal["text"], "ls")
 
-    _halo_text(r, halo, "RATING", width - PAD - 4, PAD + 24, 700, 24, pal["muted"], "rs", spacing=4)
+    _halo_text(
+        r,
+        halo,
+        "RATING",
+        width - PAD - 4,
+        PAD + 24,
+        700,
+        24,
+        pal["muted"],
+        "rs",
+        spacing=4,
+    )
     label_width = r.text_width("RATING", 700, 24, spacing=4)
     if b30.custom:
-        _custom_tag(r, width - PAD - 4 - label_width - 10, PAD + 15, "right", 22, pal["text"], pal["background"][0])
+        _custom_tag(
+            r,
+            width - PAD - 4 - label_width - 10,
+            PAD + 15,
+            "right",
+            22,
+            pal["text"],
+            pal["background"][0],
+        )
     text = f"{b30.rating:.2f}"
-    fill = ("grad", (width - PAD - 260, PAD + 20), (width - PAD, PAD + 100), [(0, AP_COLORS[0]), (1, AP_COLORS[1])])
+    fill = (
+        "grad",
+        (width - PAD - 260, PAD + 20),
+        (width - PAD, PAD + 100),
+        [(0, AP_COLORS[0]), (1, AP_COLORS[1])],
+    )
     if halo:
         _halo_text(r, halo, text, width - PAD, headline, 800, 76, pal["text"], "rs")
     r.text(text, width - PAD, headline, 800, 76, fill, "rs")
@@ -962,16 +1075,34 @@ def _draw_footer(r: R, opts: Options, pal, width, height) -> None:
     halo = _halo(pal, opts)
     _halo_text(r, halo, SITE_NAME, PAD, height - 27, 600, 24, pal["muted"], "ls")
     if opts.date_text:
-        _halo_text(r, halo, opts.date_text, width - PAD, height - 27, 600, 24, pal["muted"], "rs")
+        _halo_text(
+            r,
+            halo,
+            opts.date_text,
+            width - PAD,
+            height - 27,
+            600,
+            24,
+            pal["muted"],
+            "rs",
+        )
 
 
 def _halo_text(r: R, halo, text, x, y, weight, size, fill, anchor, spacing=0) -> None:
     if halo:
-        r.text(text, x, y, weight, size, halo, anchor, spacing=spacing, stroke=3, stroke_fill=halo)
+        r.text(
+            text,
+            x,
+            y,
+            weight,
+            size,
+            halo,
+            anchor,
+            spacing=spacing,
+            stroke=3,
+            stroke_fill=halo,
+        )
     r.text(text, x, y, weight, size, fill, anchor, spacing=spacing)
-
-
-# --- text wrapping ---
 
 
 def _break_lines(r: R, text, weight, size, width_of, spacing=0) -> list[str]:
@@ -979,7 +1110,9 @@ def _break_lines(r: R, text, weight, size, width_of, spacing=0) -> list[str]:
     line = ""
     for ch in text:
         cand = line + ch
-        if not line or r.text_width(cand, weight, size, spacing) <= width_of(len(lines)):
+        if not line or r.text_width(cand, weight, size, spacing) <= width_of(
+            len(lines)
+        ):
             line = cand
             continue
         space = line.rfind(" ")
@@ -1004,13 +1137,12 @@ def _wrap(r: R, text, weight, size, widths, spacing=0) -> list[str]:
     last = len(widths) - 1
     kept = lines[: len(widths)]
     chars = list(kept[last])
-    while chars and r.text_width("".join(chars) + "…", weight, size, spacing) > width_of(last):
+    while chars and r.text_width(
+        "".join(chars) + "…", weight, size, spacing
+    ) > width_of(last):
         chars = chars[:-1]
     kept[last] = "".join(chars).rstrip() + "…"
     return kept
-
-
-# --- entry point ---
 
 
 def render_best30(b30: B30, opts: Options | None = None) -> Image.Image:

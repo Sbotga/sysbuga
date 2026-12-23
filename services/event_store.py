@@ -160,6 +160,28 @@ async def read_event_profiles(region: str, event_id: int) -> dict[str, dict]:
         return {}
 
 
+def read_profiles(region: str, event_id: int) -> dict[str, dict]:
+    """Sync sibling of read_event_profiles, for a worker thread. Blocking."""
+    return _load_profiles(region, event_id)
+
+
+def _has_archive(event_dir: Path) -> bool:
+    snapshots = event_dir / "snapshots.jsonl"
+    return snapshots.exists() or _zst_path(snapshots).exists()
+
+
+def list_archived_events(region: str) -> list[int]:
+    """event ids that have a saved snapshot archive for a region (live or compressed)"""
+    region_dir = _EVENT_SAVES_DIR / region
+    if not region_dir.exists():
+        return []
+    return [
+        int(child.name)
+        for child in region_dir.iterdir()
+        if child.is_dir() and child.name.isdigit() and _has_archive(child)
+    ]
+
+
 def _fsync_dir(path: Path) -> None:
     """flush a directory entry so a rename/unlink inside it survives a power cut. a no-op where the
     platform can't fsync a directory (e.g. windows)"""

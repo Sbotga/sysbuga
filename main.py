@@ -130,6 +130,15 @@ async def _on_tree_error(
             "You're missing permissions to use that.", ephemeral=True
         )
         return
+    if isinstance(error, app_commands.CheckFailure):
+        try:
+            await interaction.response.send_message(
+                embed=embeds.error_embed("This command is developer-only."),
+                ephemeral=True,
+            )
+        except discord.HTTPException:
+            pass
+        return
     em = embeds.error_embed(f"Something went wrong!\n```{error}```")
     try:
         await interaction.edit_original_response(embed=em)
