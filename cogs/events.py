@@ -77,9 +77,9 @@ class EventsCog(commands.Cog):
     # the files it writes, via services.event_store
     def __init__(self, bot: SbugaBot) -> None:
         self.bot = bot
-        self._vlive_cache: dict[str, tuple[float, list]] = (
-            {}
-        )  # region -> (fetched_at, data)
+        self._vlive_cache: dict[
+            str, tuple[float, list]
+        ] = {}  # region -> (fetched_at, data)
 
     async def _leak_blocked(
         self, interaction: discord.Interaction, event_id: int
@@ -220,9 +220,7 @@ class EventsCog(commands.Cog):
         timing = next(
             (e for e in self.bot.pjsk.region_events(region) if e.id == event_id),  # type: ignore[union-attr]
             None,
-        ) or self.bot.pjsk.get_event(
-            event_id
-        )  # type: ignore[union-attr]
+        ) or self.bot.pjsk.get_event(event_id)  # type: ignore[union-attr]
         sels = [_LBSel(None, "Overall", True, False)]
         now = int(time.time() * 1000)
         for wb in timing.world_blooms if timing else []:
@@ -283,9 +281,7 @@ class EventsCog(commands.Cog):
         timing = next(
             (e for e in self.bot.pjsk.region_events(region) if e.id == event_id),  # type: ignore[union-attr]
             None,
-        ) or self.bot.pjsk.get_event(
-            event_id
-        )  # type: ignore[union-attr]
+        ) or self.bot.pjsk.get_event(event_id)  # type: ignore[union-attr]
         if timing is None:
             return None
         if cid is None:

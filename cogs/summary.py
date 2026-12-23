@@ -115,7 +115,9 @@ class SummaryCog(commands.Cog):
     ) -> None:
         region = region.lower().strip()
         if region == "default":
-            region = await self.bot.user_data.get_settings(interaction.user.id, "default_region")  # type: ignore[union-attr]
+            region = await self.bot.user_data.get_settings(
+                interaction.user.id, "default_region"
+            )  # type: ignore[union-attr]
         if region not in SUMMARY_REGIONS:
             await interaction.response.send_message(
                 embed=embeds.error_embed(f"Region `{region.upper()}` isn't supported."),

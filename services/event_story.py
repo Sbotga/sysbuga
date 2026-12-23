@@ -50,15 +50,15 @@ UNIT_NAMES = {
 _index: "dict[int, tuple[str, list[str]]] | None" = (
     None  # event id -> (assetbundle, scenario ids)
 )
-_outlines: dict[int, str] = (
-    {}
-)  # event id -> outline/description (filled with the index)
+_outlines: dict[
+    int, str
+] = {}  # event id -> outline/description (filled with the index)
 _units: "dict[int, list[tuple[str, str]]] | None" = (
     None  # event id -> [(unit, relation)] from eventStoryUnits
 )
-_lines_cache: dict[int, list[str]] = (
-    {}
-)  # event id -> every episode's lines concatenated in order (lazy)
+_lines_cache: dict[
+    int, list[str]
+] = {}  # event id -> every episode's lines concatenated in order (lazy)
 _lock = asyncio.Lock()
 
 

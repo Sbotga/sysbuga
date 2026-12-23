@@ -220,7 +220,9 @@ class UserCog(commands.Cog):
     ) -> None:
         await interaction.response.defer(ephemeral=True)
         if timezone is None:
-            current = await self.bot.user_data.get_settings(interaction.user.id, "timezone")  # type: ignore[union-attr]
+            current = await self.bot.user_data.get_settings(
+                interaction.user.id, "timezone"
+            )  # type: ignore[union-attr]
             _, label = heatmap.resolve_tz(current)
             await interaction.followup.send(
                 embed=embeds.embed(
@@ -240,7 +242,9 @@ class UserCog(commands.Cog):
             )
             return
         _, label = heatmap.resolve_tz(timezone)
-        await self.bot.user_data.change_settings(interaction.user.id, "timezone", timezone)  # type: ignore[union-attr]
+        await self.bot.user_data.change_settings(
+            interaction.user.id, "timezone", timezone
+        )  # type: ignore[union-attr]
         await interaction.followup.send(
             embed=embeds.success_embed(f"Timezone set to `{label}`."), ephemeral=True
         )
@@ -269,7 +273,9 @@ class UserIDModal(discord.ui.Modal, title="PJSK User ID"):
             await msg.edit(embed=embeds.error_embed("Invalid user ID."))
             return
 
-        existing = await self.bot.user_data.get_discord_user_id_from_pjsk_id(int(user_id), self.region)  # type: ignore[union-attr]
+        existing = await self.bot.user_data.get_discord_user_id_from_pjsk_id(
+            int(user_id), self.region
+        )  # type: ignore[union-attr]
         if existing:
             await msg.edit(
                 embed=embeds.error_embed(
@@ -279,7 +285,9 @@ class UserIDModal(discord.ui.Modal, title="PJSK User ID"):
             return
 
         try:
-            resp = await self.bot.sbuga.get_profile(int(user_id), self.region, fresh=True)  # type: ignore[union-attr]
+            resp = await self.bot.sbuga.get_profile(
+                int(user_id), self.region, fresh=True
+            )  # type: ignore[union-attr]
         except SbugaNotFound:
             await msg.edit(
                 embed=embeds.error_embed(
@@ -340,7 +348,9 @@ class LinkCheckView(SbugaView):
         await interaction.response.defer()
         button.disabled = True
         try:
-            resp = await self.bot.sbuga.get_profile(self.pjsk_id, self.region, fresh=True)  # type: ignore[union-attr]
+            resp = await self.bot.sbuga.get_profile(
+                self.pjsk_id, self.region, fresh=True
+            )  # type: ignore[union-attr]
         except SbugaError:
             await interaction.followup.edit_message(
                 self.message.id if self.message else interaction.message.id,  # type: ignore[union-attr]
@@ -354,7 +364,9 @@ class LinkCheckView(SbugaView):
         data = resp.profile
         bio = data["userProfile"].get("word")
         if bio == self.link_code:
-            await self.bot.user_data.update_pjsk_id(interaction.user.id, self.pjsk_id, self.region)  # type: ignore[union-attr]
+            await self.bot.user_data.update_pjsk_id(
+                interaction.user.id, self.pjsk_id, self.region
+            )  # type: ignore[union-attr]
             embed = embeds.success_embed(
                 title="Link Success",
                 description=(
@@ -401,7 +413,9 @@ class PickSettingSelect(discord.ui.Select):
         key = self.values[0]
         settings = await self.bot.user_data.get_settings(interaction.user.id)  # type: ignore[union-attr]
         embed, view = await self.generate(key, settings[key])
-        await interaction.followup.edit_message(interaction.message.id, embed=embed, view=view)  # type: ignore[union-attr]
+        await interaction.followup.edit_message(
+            interaction.message.id, embed=embed, view=view
+        )  # type: ignore[union-attr]
         view.message = interaction.message
 
 
@@ -455,7 +469,9 @@ class ToggleButton(discord.ui.Button):
             self.bot, interaction.user.id, self.key, new_value
         )
         embed, view = await self.generate(self.key, settings[self.key])
-        await interaction.followup.edit_message(interaction.message.id, embed=embed, view=view)  # type: ignore[union-attr]
+        await interaction.followup.edit_message(
+            interaction.message.id, embed=embed, view=view
+        )  # type: ignore[union-attr]
         view.message = interaction.message
         await interaction.followup.send(
             embed=embeds.success_embed("Setting changed."), ephemeral=True
@@ -530,7 +546,9 @@ class ValueSelect(discord.ui.Select):
             interaction.user.id, self.key, self.values[0].lower()
         )
         embed, view = await self.generate(self.key, settings[self.key])
-        await interaction.followup.edit_message(interaction.message.id, embed=embed, view=view)  # type: ignore[union-attr]
+        await interaction.followup.edit_message(
+            interaction.message.id, embed=embed, view=view
+        )  # type: ignore[union-attr]
         view.message = interaction.message
         await interaction.followup.send(
             embed=embeds.success_embed("Setting changed."), ephemeral=True

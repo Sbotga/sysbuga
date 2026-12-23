@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import traceback
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -40,6 +41,28 @@ class _Match:
     score: int | None
     created_at: str | None
     distance: int
+
+
+@dataclass
+class _LbVerdict:
+    user_id: int
+    name: str
+    player_rank: int | None
+    event_rank: int | None
+    verdict: str
+    signals: list[cheat_check.Signal]
+
+
+def _last_snapshot_rows(region: str, event_id: int) -> list[dict]:
+    """The ranking + border rows of an event archive's most recent snapshot. Blocking."""
+    last: dict | None = None
+    for snap in event_store.iter_snapshots(region, event_id):
+        last = snap
+    if last is None:
+        return []
+    rows = list((last.get("ranking") or {}).get("rankings") or [])
+    rows += (last.get("border") or {}).get("borderRankings") or []
+    return rows
 
 
 def _normalize(text: str) -> str:
@@ -339,17 +362,13 @@ class DevCog(commands.Cog):
             one = await self._resolve_event_id(resolved, event)
             if one is None or one not in event_store.list_archived_events(resolved):
                 await interaction.edit_original_response(
-                    embed=embeds.error_embed(
-                        f"No archived event matches `{event}`."
-                    )
+                    embed=embeds.error_embed(f"No archived event matches `{event}`.")
                 )
                 return
             event_ids = [one]
         if not event_ids:
             await interaction.edit_original_response(
-                embed=embeds.error_embed(
-                    "No archived events for this region yet."
-                )
+                embed=embeds.error_embed("No archived events for this region yet.")
             )
             return
 
@@ -445,7 +464,6 @@ class DevCog(commands.Cog):
                 embed=embeds.error_embed("User id must be a number.")
             )
             return
-        user_id = int(user.strip())
         resolved = await self._resolve_region(interaction, region)
         if resolved is None:
             return
@@ -455,50 +473,15 @@ class DevCog(commands.Cog):
                 embed=embeds.error_embed("No event found for this region.")
             )
             return
-
-        try:
-            resp = await self.bot.sbuga.get_profile(user_id, resolved, fresh=True)  # type: ignore[union-attr]
-        except Exception:
-            resp = None
-        profile = resp.profile if resp else None
-        if not profile or not profile.get("user"):
-            await interaction.edit_original_response(embed=embeds.error_embed("Not found."))
-            return
-
-        info = cast("InfoCog | None", self.bot.get_cog("InfoCog"))
-        if info is None:
-            await interaction.edit_original_response(
-                embed=embeds.error_embed("Information cog isn't loaded.")
-            )
-            return
-
-        await interaction.edit_original_response(content="Analyzing...")
-        data = await info._isv_build(str(user_id), resolved, False, fresh=False)
-        tables = await cheat_check.load_tables(self.bot.sbuga, resolved, event_id)  # type: ignore[union-attr]
-        charts = await cheat_check.load_charts(self.bot.pjsk, resolved)  # type: ignore[union-attr]
-        if not charts:
-            await interaction.edit_original_response(
-                content=None,
-                embed=embeds.error_embed("No charts available for this region."),
-            )
-            return
-
-        ucards = {c["cardId"]: c for c in profile.get("userCards", []) if "cardId" in c}
-        master_ranks = {cid: (c.get("masterRank") or 0) for cid, c in ucards.items()}
-        honor = (profile.get("userProfileHonors") or [{}])[0].get("honorId")
-        lead = data.member_cards.get(data.leader_id) if data.leader_id is not None else None
-        bonus_pct = ep_sim.event_bonus(
-            self.bot.pjsk,  # type: ignore[union-attr]
-            data.member_ids,
-            master_ranks,
-            honor,
-            lead.character_id if lead else None,
-            tables.bonus,
-            tables.gcu_by_key,
+        await self._run_user_analysis(
+            interaction, int(user.strip()), resolved, event_id
         )
 
+    @staticmethod
+    def _profile_facts(
+        profile: dict,
+    ) -> tuple[dict, list[int], list[tuple[str, int, int, int]]]:
         user_obj = profile["user"]
-        power = (profile.get("totalPower") or {}).get("totalPower") or 0
         char_ranks = sorted(
             (c.get("characterRank", 0) for c in profile.get("userCharacters", [])),
             reverse=True,
@@ -518,19 +501,75 @@ class DevCog(commands.Cog):
             for d in _DIFFS
             if d in clear_rows
         ]
+        return user_obj, char_ranks, clears
+
+    def _event_days(self, event_id: int) -> float:
+        start = self._event_start(event_id)
+        return (time.time() * 1000 - start) / 86_400_000 if start else 10**9
+
+    async def _run_user_analysis(
+        self,
+        interaction: discord.Interaction,
+        user_id: int,
+        region: str,
+        event_id: int,
+    ) -> None:
+        try:
+            resp = await self.bot.sbuga.get_profile(user_id, region, fresh=True)  # type: ignore[union-attr]
+        except Exception:
+            resp = None
+        profile = resp.profile if resp else None
+        if not profile or not profile.get("user"):
+            await interaction.edit_original_response(
+                embed=embeds.error_embed("Not found.")
+            )
+            return
+
+        info = cast("InfoCog | None", self.bot.get_cog("InfoCog"))
+        if info is None:
+            await interaction.edit_original_response(
+                embed=embeds.error_embed("Information cog isn't loaded.")
+            )
+            return
+
+        await interaction.edit_original_response(content="Analyzing...")
+        data = await info._isv_build(str(user_id), region, False, fresh=False)
+        tables = await cheat_check.load_tables(self.bot.sbuga, region, event_id)  # type: ignore[union-attr]
+        charts = await cheat_check.load_charts(self.bot.pjsk, region)  # type: ignore[union-attr]
+        if not charts:
+            await interaction.edit_original_response(
+                content=None,
+                embed=embeds.error_embed("No charts available for this region."),
+            )
+            return
+
+        user_obj, char_ranks, clears = self._profile_facts(profile)
+        ucards = {c["cardId"]: c for c in profile.get("userCards", []) if "cardId" in c}
+        master_ranks = {cid: (c.get("masterRank") or 0) for cid, c in ucards.items()}
+        honor = (profile.get("userProfileHonors") or [{}])[0].get("honorId")
+        lead = (
+            data.member_cards.get(data.leader_id)
+            if data.leader_id is not None
+            else None
+        )
+        bonus_pct = ep_sim.event_bonus(
+            self.bot.pjsk,  # type: ignore[union-attr]
+            data.member_ids,
+            master_ranks,
+            honor,
+            lead.character_id if lead else None,
+            tables.bonus,
+            tables.gcu_by_key,
+        )
+        power = (profile.get("totalPower") or {}).get("totalPower") or 0
         join_date, age_days = cheat_check.join_info(user_id)
 
         series: list[tuple[int, int]] = []
         event_rank: int | None = None
-        if event_id in event_store.list_archived_events(resolved):
+        if event_id in event_store.list_archived_events(region):
             series, event_rank = await asyncio.to_thread(
-                cheat_check.event_series, resolved, event_id, user_id
+                cheat_check.event_series, region, event_id, user_id
             )
-
-        prof_signals = cheat_check.profile_signals(
-            age_days, user_obj.get("rank"), char_ranks, clears, event_rank
-        )
-        shortest = min(ci.length for ci in charts.values())
 
         view = _AnalyzeView(
             cog=self,
@@ -541,8 +580,7 @@ class DevCog(commands.Cog):
             data=data,
             bonus_pct=bonus_pct,
             series=series,
-            shortest=shortest,
-            profile_signals=prof_signals,
+            event_days=self._event_days(event_id),
             clears=clears,
             username=user_obj.get("name", ""),
             user_id=user_id,
@@ -551,13 +589,225 @@ class DevCog(commands.Cog):
             age_days=age_days,
             char_ranks=char_ranks,
             event_rank=event_rank,
-            region=resolved,
+            region=region,
             restrict_to=interaction.user.id,
         )
         await interaction.edit_original_response(
             content=None, embed=view.render_embed(), view=view
         )
         view.message = await interaction.original_response()
+
+    async def _event_lb_rows(
+        self, region: str, event_id: int
+    ) -> list[tuple[int | None, int, str | None]]:
+        """(rank, user_id, name) for an event's leaderboard - top 100 + border tiers, the best rank
+        per user. The live event comes from the worker's latest poll; a past one from its archive."""
+        cur = await event_store.read_current_event(region)
+        rows: list[dict] = []
+        if cur and cur.event_id == event_id:
+            for block in (cur.top_100, cur.border):
+                if not block:
+                    continue
+                rows += block.get("rankings") or []
+                rows += block.get("borderRankings") or []
+        else:
+            rows = await asyncio.to_thread(_last_snapshot_rows, region, event_id)
+        best: dict[int, tuple[int | None, int, str | None]] = {}
+        for r in rows:
+            uid = r.get("userId")
+            if uid is None:
+                continue
+            uid = int(uid)
+            rank = r.get("rank")
+            prev = best.get(uid)
+            if prev is None or (
+                rank is not None and (prev[0] is None or rank < prev[0])
+            ):
+                best[uid] = (rank, uid, r.get("name"))
+        return sorted(best.values(), key=lambda t: (t[0] is None, t[0] or 0))
+
+    async def _user_verdict(
+        self,
+        user_id: int,
+        region: str,
+        event_days: float,
+        series: list[tuple[int, int]],
+        event_rank: int | None,
+    ) -> _LbVerdict | None:
+        try:
+            resp = await self.bot.sbuga.get_profile(user_id, region)  # type: ignore[union-attr]
+        except Exception:
+            return None
+        profile = resp.profile if resp else None
+        if not profile or not profile.get("user"):
+            return None
+        user_obj, char_ranks, clears = self._profile_facts(profile)
+        join_date, age_days = cheat_check.join_info(user_id)
+        _, signals, _, verdict = cheat_check.assess(
+            age_days=age_days,
+            player_rank=user_obj.get("rank"),
+            char_ranks=char_ranks,
+            clears=clears,
+            event_rank=event_rank,
+            region=region,
+            join_date=join_date,
+            event_days=event_days,
+            series=series,
+        )
+        return _LbVerdict(
+            user_id,
+            user_obj.get("name", ""),
+            user_obj.get("rank"),
+            event_rank,
+            verdict,
+            [s for s in signals if s.severity],
+        )
+
+    @dev.command(
+        name="analyze_event_lb",
+        description="(DEV ONLY) Scan a whole event leaderboard and flag suspicious players.",
+    )
+    @app_commands.describe(
+        event="event to scan (default: the region's latest)",
+        region="Game server region.",
+        ephemeral="private response, default off",
+    )
+    @app_commands.autocomplete(
+        event=_archive_event_autocomplete,
+        region=autocompletes.pjsk_region(EVENT_REGIONS),
+    )
+    async def analyze_event_lb(
+        self,
+        interaction: discord.Interaction,
+        event: str | None = None,
+        region: str = "default",
+        ephemeral: bool = False,
+    ) -> None:
+        await interaction.response.defer(thinking=True, ephemeral=ephemeral)
+        resolved = await self._resolve_region(interaction, region)
+        if resolved is None:
+            return
+        event_id = await self._resolve_event_id(resolved, event)
+        if event_id is None:
+            await interaction.edit_original_response(
+                embed=embeds.error_embed("No event found for this region.")
+            )
+            return
+        rows = await self._event_lb_rows(resolved, event_id)
+        if not rows:
+            await interaction.edit_original_response(
+                embed=embeds.error_embed("No leaderboard data for this event.")
+            )
+            return
+
+        await interaction.edit_original_response(
+            content=f"Analyzing {len(rows)} players..."
+        )
+        event_days = self._event_days(event_id)
+        user_ids = [uid for _, uid, _ in rows]
+        series_map = await asyncio.to_thread(
+            cheat_check.event_series_batch, resolved, event_id, user_ids
+        )
+        sem = asyncio.Semaphore(8)
+
+        async def analyze(uid: int) -> _LbVerdict | None:
+            series, event_rank = series_map.get(uid, ([], None))
+            async with sem:
+                return await self._user_verdict(
+                    uid, resolved, event_days, series, event_rank
+                )
+
+        results = [
+            r for r in await asyncio.gather(*(analyze(u) for u in user_ids)) if r
+        ]
+        order = {cheat_check.HIGHLY_SUSPICIOUS: 0, cheat_check.SUSPICIOUS: 1}
+        flagged = sorted(
+            (r for r in results if r.verdict != cheat_check.NOT_SUSPICIOUS),
+            key=lambda r: (order.get(r.verdict, 2), r.event_rank or 10**9),
+        )
+
+        ev = self.bot.pjsk.get_event(event_id)  # type: ignore[union-attr]
+        title = f"{ev.name if ev else f'Event {event_id}'} - LB Scan"
+        highly = sum(1 for r in flagged if r.verdict == cheat_check.HIGHLY_SUSPICIOUS)
+        summary = (
+            f"Scanned **{len(results)}** players: "
+            f"**{highly}** highly suspicious, **{len(flagged) - highly}** suspicious."
+        )
+        if not flagged:
+            em = embeds.embed(title=title, color=discord.Color.green())
+            em.description = f"{summary}\nNothing flagged."
+            await interaction.edit_original_response(content=None, embed=em)
+            return
+
+        lines: list[str] = []
+        for r in flagged:
+            tag = "🔴" if r.verdict == cheat_check.HIGHLY_SUSPICIOUS else "🟡"
+            rk = f"T{r.event_rank}" if r.event_rank else "T?"
+            reason = (
+                max(r.signals, key=lambda s: s.severity).detail if r.signals else ""
+            )
+            name = tools.escape_md(r.name) if r.name else str(r.user_id)
+            lines.append(f"{tag} `{rk}` {name} - `{r.user_id}`\n{reason}")
+
+        body, shown = "", 0
+        for line in lines:
+            if len(summary) + len(body) + len(line) + 2 > 3900:
+                break
+            body += line + "\n\n"
+            shown += 1
+        if shown < len(lines):
+            body += f"… +{len(lines) - shown} more"
+        em = embeds.embed(title=title, color=discord.Color.orange())
+        em.description = f"{summary}\n\n{body.strip()}"
+        if ev and ev.logo_url:
+            em.set_thumbnail(url=ev.logo_url)
+        await interaction.edit_original_response(content=None, embed=em)
+
+    @dev.command(
+        name="analyze_event_user_tier",
+        description="(DEV ONLY) Analyze the player at a given event tier for signs of cheating.",
+    )
+    @app_commands.describe(
+        tier="event tier (rank) to analyze, e.g. 50",
+        event="event to analyze (default: the region's latest)",
+        region="Game server region.",
+        ephemeral="private response, default off",
+    )
+    @app_commands.autocomplete(
+        event=_archive_event_autocomplete,
+        region=autocompletes.pjsk_region(EVENT_REGIONS),
+    )
+    async def analyze_event_user_tier(
+        self,
+        interaction: discord.Interaction,
+        tier: int,
+        event: str | None = None,
+        region: str = "default",
+        ephemeral: bool = False,
+    ) -> None:
+        await interaction.response.defer(thinking=True, ephemeral=ephemeral)
+        if tier < 1:
+            await interaction.edit_original_response(
+                embed=embeds.error_embed("Tier must be 1 or higher.")
+            )
+            return
+        resolved = await self._resolve_region(interaction, region)
+        if resolved is None:
+            return
+        event_id = await self._resolve_event_id(resolved, event)
+        if event_id is None:
+            await interaction.edit_original_response(
+                embed=embeds.error_embed("No event found for this region.")
+            )
+            return
+        rows = await self._event_lb_rows(resolved, event_id)
+        match = next((uid for rank, uid, _ in rows if rank == tier), None)
+        if match is None:
+            await interaction.edit_original_response(
+                embed=embeds.error_embed(f"No player at tier {tier} for this event.")
+            )
+            return
+        await self._run_user_analysis(interaction, match, resolved, event_id)
 
     @commands.command()
     async def eval(self, ctx: commands.Context) -> None:
@@ -886,7 +1136,9 @@ class DevCog(commands.Cog):
                 ephemeral=ephemeral,
             )
             return
-        await self.bot.user_data.update_pjsk_id(user.id, int(account_id), region.lower())  # type: ignore[union-attr]
+        await self.bot.user_data.update_pjsk_id(
+            user.id, int(account_id), region.lower()
+        )  # type: ignore[union-attr]
         await interaction.followup.send(
             embed=embeds.success_embed(
                 f"Linked {user.display_name} → `{account_id}` ({region.upper()})."
@@ -913,7 +1165,9 @@ class DevCog(commands.Cog):
     ) -> None:
         await interaction.response.defer(ephemeral=ephemeral)
         try:
-            await self.bot.user_data.reset_guesses(user.id, key, None if stat == "all" else stat)  # type: ignore[union-attr]
+            await self.bot.user_data.reset_guesses(
+                user.id, key, None if stat == "all" else stat
+            )  # type: ignore[union-attr]
             await interaction.followup.send(
                 embed=embeds.success_embed(f"Reset guess stats. Key: `{stat}`"),
                 ephemeral=ephemeral,
@@ -1008,7 +1262,9 @@ class _AnalyzeSkillsModal(discord.ui.Modal, title="Set Skill Levels"):
             value = field.value.strip()
             if value.isdigit():
                 self.panel.data.skill_levels[cid] = max(1, min(4, int(value)))
-        await interaction.response.edit_message(embed=self.panel.render_embed(), view=self.panel)
+        await interaction.response.edit_message(
+            embed=self.panel.render_embed(), view=self.panel
+        )
 
 
 class _EnergySelect(discord.ui.Select):
@@ -1029,7 +1285,9 @@ class _EnergySelect(discord.ui.Select):
         self.panel.energy = int(self.values[0])
         for option in self.options:
             option.default = int(option.value) == self.panel.energy
-        await interaction.response.edit_message(embed=self.panel.render_embed(), view=self.panel)
+        await interaction.response.edit_message(
+            embed=self.panel.render_embed(), view=self.panel
+        )
 
 
 class _AnalyzeView(SbugaView):
@@ -1044,8 +1302,7 @@ class _AnalyzeView(SbugaView):
         data: Any,
         bonus_pct: float,
         series: list[tuple[int, int]],
-        shortest: float,
-        profile_signals: list[cheat_check.Signal],
+        event_days: float,
         clears: list[tuple[str, int, int, int]],
         username: str,
         user_id: int,
@@ -1066,8 +1323,7 @@ class _AnalyzeView(SbugaView):
         self.data = data
         self.bonus_pct = bonus_pct
         self.series = series
-        self.shortest = shortest
-        self.profile_signals = profile_signals
+        self.event_days = event_days
         self.clears = clears
         self.username = username
         self.user_id = user_id
@@ -1088,26 +1344,48 @@ class _AnalyzeView(SbugaView):
 
     def _compute(
         self,
-    ) -> tuple[cheat_check.EpResult, cheat_check.Metrics, list[cheat_check.Signal], str]:
+    ) -> tuple[
+        cheat_check.EpResult,
+        cheat_check.Metrics,
+        list[cheat_check.Signal],
+        list[str],
+        str,
+    ]:
         d = self.data
         per_card, _ = isv.deck_isv(
-            d.skills, d.skill_levels, d.ranks, d.unit_counts, d.member_unit_sets, d.leader_id
+            d.skills,
+            d.skill_levels,
+            d.ranks,
+            d.unit_counts,
+            d.member_unit_sets,
+            d.leader_id,
         )
         member_rates = [per_card.get(c, 0.0) for c in d.member_ids]
         leader_rate = per_card.get(d.leader_id, 0.0) if d.leader_id is not None else 0.0
         ep = cheat_check.compute_ep(
-            self.tables, self.charts, self.power, member_rates, leader_rate, self.bonus_pct, self.energy
+            self.tables,
+            self.charts,
+            self.power,
+            member_rates,
+            leader_rate,
+            self.bonus_pct,
+            self.energy,
         )
-        expected = ep.best.ep if ep.best else 0
-        metrics = cheat_check.archive_metrics(self.series, self.shortest, expected)
-        signals = [cheat_check.clear_signal(self.clears), *self.profile_signals]
-        rsig = cheat_check.rate_signal(metrics, self.shortest, expected)
-        if rsig:
-            signals.append(rsig)
-        return ep, metrics, signals, cheat_check.verdict(signals)
+        metrics, signals, positives, verdict = cheat_check.assess(
+            age_days=self.age_days,
+            player_rank=self.player_rank,
+            char_ranks=self.char_ranks,
+            clears=self.clears,
+            event_rank=self.event_rank,
+            region=self.region,
+            join_date=self.join_date,
+            event_days=self.event_days,
+            series=self.series,
+        )
+        return ep, metrics, signals, positives, verdict
 
     def render_embed(self) -> discord.Embed:
-        ep, metrics, signals, verdict = self._compute()
+        ep, metrics, signals, positives, verdict = self._compute()
         title = f"{tools.escape_md(self.username) or self.user_id} - Event Analysis"
         em = embeds.embed(title=title, color=_VERDICT_COLORS[verdict])
         if self.event and self.event.logo_url:
@@ -1146,17 +1424,24 @@ class _AnalyzeView(SbugaView):
 
         if self.series:
             act = []
-            if metrics.gph is not None:
-                act.append(f"**Games/hour:** {metrics.gph:.1f}")
-            if metrics.games is not None:
-                act.append(f"**Est. games:** {metrics.games}")
-            if metrics.sustained is not None:
-                act.append(f"**Peak sustained:** {metrics.sustained:,.0f} EP/min")
-            if metrics.mysekai:
-                act.append("MySekai burst detected (not counted)")
+            if metrics.sustained_gph is not None:
+                flat = (
+                    f" ({metrics.decay:.0%} flat)" if metrics.decay is not None else ""
+                )
+                act.append(f"**Sustained (6h):** {metrics.sustained_gph:.0f}/hr{flat}")
+            if metrics.peak_gph is not None:
+                act.append(f"**Peak GPH:** {metrics.peak_gph:.0f}/hr")
+            if metrics.peak_ep_gain is not None:
+                act.append(f"**Peak EP gain:** {metrics.peak_ep_gain:,}")
+            if metrics.longest_run is not None:
+                act.append(f"**Longest minute-run:** {metrics.longest_run}")
+            if metrics.session_hours is not None:
+                act.append(f"**Longest session:** {metrics.session_hours:.0f}h")
+            if metrics.gains is not None:
+                act.append(f"**Tracked gains:** {metrics.gains}")
             em.add_field(
                 name="Activity",
-                value="\n".join(act) or "No usable gains recorded.",
+                value="\n".join(act) or "No gains recorded.",
                 inline=False,
             )
         else:
@@ -1166,6 +1451,12 @@ class _AnalyzeView(SbugaView):
                 inline=False,
             )
 
+        if positives:
+            em.add_field(
+                name="Positive Signals",
+                value="\n".join(f"- {p}" for p, _ in positives),
+                inline=False,
+            )
         sig_lines = [f"- {s.detail}" for s in signals if s.severity]
         em.add_field(
             name="Signals",

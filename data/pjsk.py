@@ -235,7 +235,9 @@ class PJSKData:
         if self._merged_cache is not None:
             return self._merged_cache
         base: dict[int, Music] = {}
-        for r in reversed(self.regions):  # base fields: config priority (first region wins)
+        for r in reversed(
+            self.regions
+        ):  # base fields: config priority (first region wins)
             for m in self._music_cache.get(r, []):
                 base[m.id] = m
         diff_order = ["jp", *(r for r in self.regions if r != "jp")]
@@ -250,7 +252,9 @@ class PJSKData:
             union = diffs[mid]
             ordered = [union[n] for n in DIFFICULTY_ORDER if n in union]
             ordered += [d for n, d in union.items() if n not in DIFFICULTY_ORDER]
-            if ordered != m.difficulties:  # content, not just count: catches an equal-count rerate
+            if (
+                ordered != m.difficulties
+            ):  # content, not just count: catches an equal-count rerate
                 m = m.model_copy(update={"difficulties": ordered})
             merged[mid] = m
         self._merged_cache = merged

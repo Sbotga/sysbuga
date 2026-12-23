@@ -99,7 +99,9 @@ class SongInfo(commands.Cog):
         shared gate for every public song command"""
         if not self.bot.pjsk.is_music_leaked(music_id):  # type: ignore[union-attr]
             return False
-        return not await self.bot.user_data.channel_leaks_allowed(interaction.channel_id)  # type: ignore[union-attr,arg-type]
+        return not await self.bot.user_data.channel_leaks_allowed(
+            interaction.channel_id
+        )  # type: ignore[union-attr,arg-type]
 
     async def _song_bpms(self, music: Music) -> list[float]:
         """every bpm the song runs at, read from any of its charts (the tempo map is shared),
@@ -243,7 +245,9 @@ class SongInfo(commands.Cog):
             await interaction.followup.send(embed=embeds.leak_embed())
             return
         if mirror is None:
-            mirror = await self.bot.user_data.get_settings(interaction.user.id, "mirror_charts_by_default")  # type: ignore[union-attr]
+            mirror = await self.bot.user_data.get_settings(
+                interaction.user.id, "mirror_charts_by_default"
+            )  # type: ignore[union-attr]
         diff = converters.match_difficulty(
             await self._default_difficulty(interaction.user.id, difficulty)
         )
@@ -261,7 +265,9 @@ class SongInfo(commands.Cog):
         )
         for r in regions:
             try:
-                chart_bytes = await self.bot.sbuga.get_chart_image(music.id, diff, r, mirrored=bool(mirror))  # type: ignore[union-attr,arg-type]
+                chart_bytes = await self.bot.sbuga.get_chart_image(
+                    music.id, diff, r, mirrored=bool(mirror)
+                )  # type: ignore[union-attr,arg-type]
                 used_region = r
                 break
             except SbugaNotFound:
@@ -311,14 +317,18 @@ class SongInfo(commands.Cog):
         await interaction.response.defer(thinking=True)
 
         if mirror is None:
-            mirror = await self.bot.user_data.get_settings(interaction.user.id, "mirror_charts_by_default")  # type: ignore[union-attr]
+            mirror = await self.bot.user_data.get_settings(
+                interaction.user.id, "mirror_charts_by_default"
+            )  # type: ignore[union-attr]
 
         # render first (unless hidden): the image endpoint counts the combo from
         # the score and caches it onto the metadata, so the info fetch picks it up
         chart_bytes = None
         if not hide_chart:
             try:
-                chart_bytes = await self.bot.sbuga.get_custom_chart_image(chart_id, region, mirrored=bool(mirror))  # type: ignore[union-attr]
+                chart_bytes = await self.bot.sbuga.get_custom_chart_image(
+                    chart_id, region, mirrored=bool(mirror)
+                )  # type: ignore[union-attr]
             except SbugaNotFound:
                 await interaction.followup.send(
                     embed=embeds.error_embed(f"No custom chart with id `{chart_id}`.")

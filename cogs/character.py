@@ -179,7 +179,11 @@ class CharactersCog(commands.Cog):
             return self.bot.pjsk.get_character(int(query))  # type: ignore[union-attr]
         q = query.lower().replace(" ", "")
         return next(
-            (c for c in self.bot.pjsk.characters() if q in character_display_name(c).lower().replace(" ", "")),  # type: ignore[union-attr]
+            (
+                c
+                for c in self.bot.pjsk.characters()
+                if q in character_display_name(c).lower().replace(" ", "")
+            ),  # type: ignore[union-attr]
             None,
         )
 

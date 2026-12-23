@@ -35,9 +35,9 @@ _EVENT_SAVES_DIR = Path("event_saves")
 _IN_PROGRESS_STATUSES = {"going", "counting"}
 _ZSTD_LEVEL = 19
 
-_event_mem: dict[str, tuple[float, CurrentEventResponse]] = (
-    {}
-)  # region -> (mtime, parsed)
+_event_mem: dict[
+    str, tuple[float, CurrentEventResponse]
+] = {}  # region -> (mtime, parsed)
 
 
 @dataclass

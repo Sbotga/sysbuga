@@ -159,7 +159,9 @@ class CalculateCog(commands.Cog):
         color = (
             discord.Color.green()
             if diff_value > 2
-            else discord.Color.yellow() if diff_value > -2 else discord.Color.red()
+            else discord.Color.yellow()
+            if diff_value > -2
+            else discord.Color.red()
         )
         await interaction.followup.send(
             embed=embeds.embed(
